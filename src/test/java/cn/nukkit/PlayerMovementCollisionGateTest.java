@@ -23,6 +23,7 @@ import cn.nukkit.network.protocol.types.AuthInputAction;
 import cn.nukkit.network.session.NetworkPlayerSession;
 import cn.nukkit.plugin.Plugin;
 import cn.nukkit.plugin.PluginManager;
+import cn.nukkit.potion.Effect;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -42,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Movement collision regression coverage using native handleMovement and real block shapes. */
 class PlayerMovementCollisionGateTest {
-    private static final int FLOOR = 64;
-    private static final int[] TICK = {1000};
+    static final int FLOOR = 64;
+    static final int[] TICK = {1000};
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -517,6 +518,23 @@ class PlayerMovementCollisionGateTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {ProtocolInfo.v1_20_0, ProtocolInfo.v1_26_70})
+    void boostedJumpStillChecksTheWholePathThroughACeiling(int protocol) {
+        Map<String, Block> blocks = ground(1);
+        put(blocks, new BlockStone(), 0, FLOOR + 3, 0);
+        TestPlayer player = player(blocks);
+        player.protocol = protocol;
+        player.gameVersion = GameVersion.byProtocol(protocol, false);
+        MockServer.get().serverAuthoritativeMovementMode = 0;
+        player.getEffects().put(Effect.JUMP, new Effect(Effect.JUMP, "Jump Boost", 34, 255, 76).setAmplifier(255));
+        player.packetStep(0.5, FLOOR + 16, 0.5);
+        assertNotNull(player.lastQueued);
+        assertEquals(FLOOR, player.y);
+        assertEquals(1, player.selfPositionPackets);
+        assertNotNull(player.forceMovement);
+    }
+
+    @ParameterizedTest
     @MethodSource("movementModes")
     void packetMovementCannotSinkAndMustAcknowledgeCorrection(int protocol, int mode, boolean netease) {
         TestPlayer player = player(ground(4));
@@ -734,7 +752,7 @@ class PlayerMovementCollisionGateTest {
         return lowest;
     }
 
-    private static Map<String, Block> ground(int thickness) {
+    static Map<String, Block> ground(int thickness) {
         Map<String, Block> blocks = new HashMap<>();
         for (int x = -1; x <= 3; x++) {
             for (int z = -1; z <= 1; z++) {
@@ -751,7 +769,7 @@ class PlayerMovementCollisionGateTest {
         blocks.put(x + ":" + y + ":" + z, block);
     }
 
-    private static TestPlayer player(Map<String, Block> blocks) {
+    static TestPlayer player(Map<String, Block> blocks) {
         MockServer.reset();
         TICK[0] = 1000;
         Level level = Mockito.mock(Level.class);
@@ -824,9 +842,12 @@ class PlayerMovementCollisionGateTest {
         return player;
     }
 
-    private static final class TestPlayer extends Player {
+    static final class TestPlayer extends Player {
         private int lastSendMode = -1;
-        private int selfPositionPackets;
+        int selfPositionPackets;
+        int abilityPackets;
+        int motionPackets;
+        boolean cancelMotionPacket;
         private double lastCorrectionY = Double.NaN;
         private boolean fallGrounded;
         private boolean inWater;
@@ -852,12 +873,18 @@ class PlayerMovementCollisionGateTest {
             gameVersion = GameVersion.byProtocol(protocol, false);
         }
 
-        private void foodStep(double distance, double height, AuthInputAction jump) {
+        void input(double x, double y, AuthInputAction action) {
             var packet = new PlayerAuthInputPacket();
+            packet.protocol = protocol;
+            packet.gameVersion = gameVersion;
             packet.setTick(++inputTick);
-            packet.setPosition(new Vector3f((float) (0.5 + distance), (float) (FLOOR + height + getBaseOffset()), 0.5f));
-            if (jump != null) packet.getInputData().add(jump);
+            packet.setPosition(new Vector3f((float) x, (float) (y + getBaseOffset()), 0.5f));
+            if (action != null) packet.getInputData().add(action);
             handleDataPacket(packet);
+        }
+
+        private void foodStep(double distance, double height, AuthInputAction jump) {
+            input(0.5 + distance, FLOOR + height, jump);
             onUpdate(++TICK[0]);
         }
 
@@ -870,7 +897,7 @@ class PlayerMovementCollisionGateTest {
             return true;
         }
 
-        private void place(double x, double y, double z) {
+        void place(double x, double y, double z) {
             this.x = x;
             this.y = y;
             this.z = z;
@@ -917,6 +944,11 @@ class PlayerMovementCollisionGateTest {
 
         @Override
         public boolean dataPacket(DataPacket packet) {
+            if (packet instanceof AdventureSettingsPacket || packet instanceof UpdateAbilitiesPacket) abilityPackets++;
+            if (packet instanceof SetEntityMotionPacket) {
+                motionPackets++;
+                return !cancelMotionPacket;
+            }
             return true;
         }
 
