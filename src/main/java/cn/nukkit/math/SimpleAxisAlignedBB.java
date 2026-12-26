@@ -21,7 +21,7 @@ public class SimpleAxisAlignedBB implements AxisAlignedBB {
         }
     }
 
-    private transient volatile HorizontalStamp horizontalStamp;
+    private volatile HorizontalStamp horizontalStamp;
 
     @ApiStatus.Internal
     public final void watchHorizontalBounds(HorizontalStamp stamp) {

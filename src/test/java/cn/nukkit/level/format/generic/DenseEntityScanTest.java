@@ -121,6 +121,73 @@ class DenseEntityScanTest {
     }
 
     @Test
+    void failedBuildSkipsLiveScansUntilTheMapRevisionChanges() {
+        var backing = new Long2ObjectNonBlockingMap<Entity>();
+        var entities = new PickupEntityIndex(backing);
+        for (long i = 0; i < DenseEntityScan.MASK_THRESHOLD; i++) entities.put(i, entity(12, 12));
+        Entity custom = entities.get(0L);
+        custom.boundingBox = new SimpleAxisAlignedBB(12, 64, 12, 13, 65, 13) {
+            @Override
+            public boolean intersectsWith(AxisAlignedBB box) {
+                return true; // Only the ordinary iterator can report this out-of-range hit.
+            }
+        };
+        var level = mock(Level.class, CALLS_REAL_METHODS);
+        doReturn(entities).when(level).getChunkEntities(0, 0, false);
+        var query = new SimpleAxisAlignedBB(3, 63, 3, 7, 66, 7);
+        Entity[] out = new Entity[1];
+        var server = mock(Server.class);
+        when(server.isPrimaryThread()).thenReturn(true);
+        try (var instance = mockStatic(Server.class)) {
+            instance.when(Server::getInstance).thenReturn(server);
+            // Excluding the custom box makes scanLive return zero. Allow the weak cache to warm up.
+            int consecutiveFallbacks = 0;
+            for (int i = 0; i < 40 && consecutiveFallbacks < 3; i++) {
+                int count = entities.collectNearby(query, custom, out, 0);
+                consecutiveFallbacks = count == -1 ? consecutiveFallbacks + 1 : 0;
+            }
+            assertEquals(3, consecutiveFallbacks);
+            for (int i = 0; i < 3; i++) {
+                Entity[] hits = level.getNearbyEntities(query);
+                assertEquals(1, hits.length);
+                assertSame(custom, hits[0]);
+            }
+
+            Entity replacement = entity(4, 4);
+            var previous = new SimpleAxisAlignedBB.HorizontalStamp();
+            ((SimpleAxisAlignedBB) replacement.boundingBox).watchHorizontalBounds(previous);
+            backing.put(0, replacement); // Change revision without explicitly clearing the cache.
+            for (int i = 0; i < 40 && previous.valid(); i++) {
+                assertEquals(1, entities.collectNearby(query, null, out, 0));
+            }
+            assertSame(replacement, out[0]);
+            assertFalse(previous.valid(), "The new mask must have registered its own stamp");
+        }
+    }
+
+    @Test
+    void failedBuildRetriesAfterInPlaceBoxReplacementAndResumesLiveScansOnMotion() {
+        var map = new Long2ObjectNonBlockingMap<Entity>();
+        for (int i = 0; i < DenseEntityScan.MASK_THRESHOLD; i++) map.put(i, entity(12, 12));
+        Entity neighbor = map.get(0);
+        neighbor.boundingBox = null;
+        var scan = DenseEntityScan.capture(map, map.size());
+        assertNotNull(scan);
+        var query = new SimpleAxisAlignedBB(0, 63, 0, 3, 66, 3);
+        Entity[] out = new Entity[1];
+        for (int i = 0; i < 16; i++) assertEquals(0, scan.collect(query, neighbor, out, 0));
+        assertEquals(-1, scan.collect(query, neighbor, out, 0));
+        for (int i = 0; i < 2048; i++) assertEquals(-1, scan.collect(query, neighbor, out, 0));
+        assertEquals(-1, scan.collect(query, neighbor, out, 0)); // Retry still fails and restarts the delay.
+        neighbor.boundingBox = new SimpleAxisAlignedBB(1, 64, 1, 2, 65, 2);
+        for (int i = 0; i < 2048; i++) assertEquals(-1, scan.collect(query, null, out, 0));
+        assertEquals(1, scan.collect(query, null, out, 0));
+        assertSame(neighbor, out[0]);
+        neighbor.boundingBox.offset(8, 0, 0);
+        assertEquals(0, scan.collect(query, null, out, 0));
+    }
+
+    @Test
     void smallStableMapsReuseOnlyOrderAndReadLiveBoxes() {
         var backing = new Long2ObjectNonBlockingMap<Entity>();
         var entities = new PickupEntityIndex(backing);

@@ -17,6 +17,7 @@ final class DenseEntityScan {
     private final SimpleAxisAlignedBB[] bounds;
     private final long[] cells;
     private SimpleAxisAlignedBB.HorizontalStamp stamp;
+    private boolean buildFailed;
     private int delay = DELAY;
     private int backoff = DELAY;
     private int uses;
@@ -51,7 +52,8 @@ final class DenseEntityScan {
         if (stamp == null) {
             if (delay > 0) {
                 delay--;
-                return scanLive(box, except, target, offset);
+                // Skip redundant scans until retry. A new map revision gets a fresh capture.
+                return buildFailed ? -1 : scanLive(box, except, target, offset);
             }
             if (!build()) return -1;
         }
@@ -138,6 +140,7 @@ final class DenseEntityScan {
             AxisAlignedBB raw = order[i].boundingBox;
             if (raw == null || raw.getClass() != SimpleAxisAlignedBB.class) {
                 // User-defined intersections can mutate the map during iteration.
+                buildFailed = true;
                 delay = MAX_DELAY;
                 return false;
             }
@@ -148,6 +151,7 @@ final class DenseEntityScan {
             mark(base, 1L << i, b.getMinX(), b.getMaxX());
             mark(base + 16, 1L << i, b.getMinZ(), b.getMaxZ());
         }
+        buildFailed = false;
         uses = 0;
         stamp = next;
         return next.valid();
