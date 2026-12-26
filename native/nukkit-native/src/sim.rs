@@ -188,6 +188,31 @@ impl ChunkColumn {
         }
     }
 
+    /// The caller has already checked ordered bounds in this chunk. For a footprint
+    /// up to 2x2 the four corners cover every column, even when two coincide.
+    /// Any doubt falls through to the ordinary scan, including exact face contacts.
+    #[inline(always)]
+    fn small_box_is_clean(&self, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) -> bool {
+        if (y0 >> 4) != (y1 >> 4) || x1 - x0 > 1 || z1 - z0 > 1 {
+            return false;
+        }
+        let idx = (y0 >> 4).wrapping_sub(self.min_sy) as usize;
+        match self.sections.get(idx) {
+            Some(SectionStorage::Singleton(c)) => is_passable_clean(*c),
+            Some(SectionStorage::Dense(sec)) => {
+                let x = ((x0 & 15) as usize) << 4;
+                let xx = ((x1 & 15) as usize) << 4;
+                let z = (z0 & 15) as usize;
+                let zz = (z1 & 15) as usize;
+                // non_clean_mask includes every special cell as well as solid cells.
+                let dirty = sec.non_clean_mask[x | z] | sec.non_clean_mask[x | zz]
+                    | sec.non_clean_mask[xx | z] | sec.non_clean_mask[xx | zz];
+                dirty & y_range_mask(y0 & 15, y1 & 15) == 0
+            }
+            None => false,
+        }
+    }
+
     /// Returns `(non_clean_bits, special_bits)` masked to `y_mask` for column `col_idx` in section `sy`.
     #[inline(always)]
     fn section_col_masks(&self, sy: i32, col_idx: usize, y_mask: u16) -> (u16, u16) {
@@ -1327,6 +1352,11 @@ fn clip_aabb_in_mirror(
     } else {
         None
     };
+    if let Some(col) = single_col {
+        if col.small_box_is_clean(bx0, by0, bz0, bx1, by1, bz1) {
+            return Some((dx, dy, dz, [min_x + dx, min_y + dy, min_z + dz, max_x + dx, max_y + dy, max_z + dz]));
+        }
+    }
     for bz in bz0..=bz1 {
         let bzf = bz as f64;
         let z_hit = q_max_z > bzf && q_min_z < bzf + 1.0;
@@ -2566,13 +2596,15 @@ unsafe fn step_walkers_core<const USE_ARCHETYPES: bool>(
             let iby1 = floor_d(bb[4]).min(world_max_y);
             let ibz1 = floor_d(bb[5]);
             let mut env_clean = true;
-            if ibx0 <= ibx1 && iby0 <= iby1 && ibz0 <= ibz1 {
+            let same_env_chunk = (ibx0 >> 4) == center_cx
+                && (ibx1 >> 4) == center_cx
+                && (ibz0 >> 4) == center_cz
+                && (ibz1 >> 4) == center_cz;
+            if ibx0 <= ibx1 && iby0 <= iby1 && ibz0 <= ibz1
+                && !(same_env_chunk && center_col.small_box_is_clean(ibx0, iby0, ibz0, ibx1, iby1, ibz1))
+            {
                 let isy0 = iby0 >> 4;
                 let isy1 = iby1 >> 4;
-                let same_env_chunk = (ibx0 >> 4) == center_cx
-                    && (ibx1 >> 4) == center_cx
-                    && (ibz0 >> 4) == center_cz
-                    && (ibz1 >> 4) == center_cz;
                 'env: for bz in ibz0..=ibz1 {
                     let bzf = bz as f64;
                     let z_in = bb[5] > bzf && bb[2] < bzf + 1.0;
@@ -5444,13 +5476,15 @@ unsafe fn step_jumpers_core(
             let iby1 = floor_d(bb[4]).min(world_max_y);
             let ibz1 = floor_d(bb[5]);
             let mut env_clean = true;
-            if ibx0 <= ibx1 && iby0 <= iby1 && ibz0 <= ibz1 {
+            let same_env_chunk = (ibx0 >> 4) == center_cx
+                && (ibx1 >> 4) == center_cx
+                && (ibz0 >> 4) == center_cz
+                && (ibz1 >> 4) == center_cz;
+            if ibx0 <= ibx1 && iby0 <= iby1 && ibz0 <= ibz1
+                && !(same_env_chunk && center_col.small_box_is_clean(ibx0, iby0, ibz0, ibx1, iby1, ibz1))
+            {
                 let isy0 = iby0 >> 4;
                 let isy1 = iby1 >> 4;
-                let same_env_chunk = (ibx0 >> 4) == center_cx
-                    && (ibx1 >> 4) == center_cx
-                    && (ibz0 >> 4) == center_cz
-                    && (ibz1 >> 4) == center_cz;
                 'jenv: for bz in ibz0..=ibz1 {
                     let bzf = bz as f64;
                     let z_in = bb[5] > bzf && bb[2] < bzf + 1.0;

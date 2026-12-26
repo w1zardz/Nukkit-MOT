@@ -785,12 +785,24 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         return arr == null || arr.length == 0 ? MemorySegment.NULL : MemorySegment.ofArray(arr);
     }
 
+    private static class WorldAddress {
+        private MemorySegment worldAddress = MemorySegment.NULL;
+
+        // Non-owning address wrapper; the caller still locks and validates the mirror.
+        MemorySegment world(long address) {
+            if (worldAddress.address() != address) {
+                worldAddress = MemorySegment.ofAddress(address);
+            }
+            return worldAddress;
+        }
+    }
+
     /**
      * Per-thread heap segment views of the walker batch arrays. The engine reuses its arrays across
      * ticks, so re-wrapping happens only when an array grows; oversized burst arrays (> 512 KiB)
      * are wrapped transiently so {@code endTick()} shrinks are never pinned in ThreadLocal storage.
      */
-    private static final class BatchSegments {
+    private static final class BatchSegments extends WorldAddress {
         private static final int MAX_RETAINED_SEGMENT_BYTES = 512 * 1024;
         final Object[] arrays = new Object[12];
         final MemorySegment[] segments = new MemorySegment[12];
@@ -840,7 +852,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
      * {@code HeapMemorySegmentImpl} allocations on reusable thread-local scratch arrays while refusing
      * to pin arrays above {@link #MAX_CACHED_BYTES}.
      */
-    private static final class CallSegments {
+    private static final class CallSegments extends WorldAddress {
         private static final int MAX_CACHED_BYTES = 512 * 1024;
         static final int SLOT_CLIP_BB = 0;
         static final int SLOT_CLIP_DELTA = 1;
@@ -1577,7 +1589,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
     public void simWorldRemoveChunk(long world, int cx, int cz, int minSy, int maxSy) {
         if (world == 0L) return;
         try {
-            this.mhWorldRemoveChunk.invokeExact(MemorySegment.ofAddress(world), cx, cz, minSy, maxSy);
+            this.mhWorldRemoveChunk.invokeExact(CALL_SEGMENTS.get().world(world), cx, cz, minSy, maxSy);
         } catch (Throwable ignored) {
         }
     }
@@ -1586,7 +1598,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
     public void simWorldFinalizeChunk(long world, int cx, int cz) {
         if (world == 0L) return;
         try {
-            this.mhWorldFinalizeChunk.invokeExact(MemorySegment.ofAddress(world), cx, cz);
+            this.mhWorldFinalizeChunk.invokeExact(CALL_SEGMENTS.get().world(world), cx, cz);
         } catch (Throwable ignored) {
         }
     }
@@ -1596,7 +1608,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         if (world == 0L) return -1;
         try {
             return (int) this.mhWorldSyncSingleton.invokeExact(
-                    MemorySegment.ofAddress(world), cx, cz, sy, version, cellClass);
+                    CALL_SEGMENTS.get().world(world), cx, cz, sy, version, cellClass);
         } catch (Throwable t) {
             return -1;
         }
@@ -1614,7 +1626,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         try {
             CallSegments segs = CALL_SEGMENTS.get();
             return (int) this.mhWorldSyncPacked.invokeExact(
-                    MemorySegment.ofAddress(world), cx, cz, sy, version,
+                    segs.world(world), cx, cz, sy, version,
                     segs.ints(CallSegments.SLOT_SYNC_WORDS, words, wordsLen), wordsLen, bits, isPow2 ? 1 : 0,
                     segs.bytes(CallSegments.SLOT_SYNC_CLASSES, palClasses, 0, palLen), palLen);
         } catch (Throwable t) {
@@ -1633,7 +1645,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         try {
             CallSegments segs = CALL_SEGMENTS.get();
             return (int) this.mhSimClipAabb.invokeExact(
-                    MemorySegment.ofAddress(world),
+                    segs.world(world),
                     segs.doubles(CallSegments.SLOT_CLIP_BB, bbIo6, 6),
                     dx, dy, dz, yFirst ? 1 : 0, worldMinY, worldMaxY,
                     segs.doubles(CallSegments.SLOT_CLIP_DELTA, outDeltas3, 3));
@@ -1709,7 +1721,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         }
         try {
             return (int) this.mhSimSweepSlenderProjectile.invokeExact(
-                    MemorySegment.ofAddress(world),
+                    CALL_SEGMENTS.get().world(world),
                     origMinX, origMinY, origMinZ,
                     origMaxX, origMaxY, origMaxZ,
                     stepX, stepY, stepZ,
@@ -1728,7 +1740,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
         try {
             CallSegments segs = CALL_SEGMENTS.get();
             return (int) this.mhSimAstarWalker.invokeExact(
-                    MemorySegment.ofAddress(world),
+                    segs.world(world),
                     sx, sy, sz, gx, gy, gz,
                     maxSearchNodes,
                     segs.ints(CallSegments.SLOT_ASTAR_OUT, outXyz, maxWaypoints * 3),
@@ -2021,9 +2033,10 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
             return -1;
         }
         try {
-            MemorySegment outSeg = outWall3 == null ? MemorySegment.NULL : MemorySegment.ofArray(outWall3);
+            CallSegments segs = CALL_SEGMENTS.get();
+            MemorySegment outSeg = outWall3 == null ? MemorySegment.NULL : segs.ints(CallSegments.SLOT_SCAN_META, outWall3, 3);
             return (int) this.mhSimAmanatidesWooWall.invokeExact(
-                    MemorySegment.ofAddress(world),
+                    segs.world(world),
                     startX, startY, startZ, endX, endY, endZ,
                     worldMinY, worldMaxY, outSeg);
         } catch (Throwable t) {
@@ -2747,7 +2760,7 @@ final class NukkitNativeFfm extends NukkitNativeBackend {
                     ? MemorySegment.NULL
                     : segs.bytes(CallSegments.SLOT_SYNC_CLASSES, allPal, 0, allPalLen);
             return (int) this.mhWorldSyncChunkBatch.invokeExact(
-                    MemorySegment.ofAddress(world), cx, cz,
+                    segs.world(world), cx, cz,
                     secCount, descSeg,
                     wordsSeg, allWordsLen,
                     palSeg, allPalLen,
