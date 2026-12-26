@@ -213,6 +213,25 @@ impl ChunkColumn {
         }
     }
 
+    /// The caller has proved a positive, at most 2x2 swept footprint in this chunk.
+    /// Require support under *every* column, including cells touched only at a face.
+    #[inline(always)]
+    fn has_full_floor(&self, x0: i32, y: i32, z0: i32, x1: i32, z1: i32) -> bool {
+        let idx = (y >> 4).wrapping_sub(self.min_sy) as usize;
+        match self.sections.get(idx) {
+            Some(SectionStorage::Singleton(c)) => is_solid_full(*c),
+            Some(SectionStorage::Dense(sec)) => {
+                let x = ((x0 & 15) as usize) << 8;
+                let xx = ((x1 & 15) as usize) << 8;
+                let z = (((z0 & 15) as usize) << 4) | (y & 15) as usize;
+                let zz = (((z1 & 15) as usize) << 4) | (y & 15) as usize;
+                is_solid_full(sec.cells[x | z]) && is_solid_full(sec.cells[x | zz])
+                    && is_solid_full(sec.cells[xx | z]) && is_solid_full(sec.cells[xx | zz])
+            }
+            None => false,
+        }
+    }
+
     /// Returns `(non_clean_bits, special_bits)` masked to `y_mask` for column `col_idx` in section `sy`.
     #[inline(always)]
     fn section_col_masks(&self, sy: i32, col_idx: usize, y_mask: u16) -> (u16, u16) {
@@ -1352,9 +1371,35 @@ fn clip_aabb_in_mirror(
     } else {
         None
     };
+    #[cfg(test)]
+    let single_col = single_col.filter(|_| !tests::FORCE_CUBE_SCAN.get());
     if let Some(col) = single_col {
         if col.small_box_is_clean(bx0, by0, bz0, bx1, by1, bz1) {
             return Some((dx, dy, dz, [min_x + dx, min_y + dy, min_z + dz, max_x + dx, max_y + dy, max_z + dz]));
+        }
+        // A downward sweep from an exact, continuous floor can only clip Y.
+        // At least one cube supports either horizontal position (axis order differs
+        // by entity). Keep untouched signed zeros exactly as the nonempty scan does.
+        if dy < 0.0 && min_y == by0 as f64 + 1.0 && min_y < max_y && by0 < by1
+            && bx1 - bx0 <= 1 && bz1 - bz0 <= 1
+            && min_x < max_x && min_z < max_z
+            && (y_first || (min_x + dx < max_x + dx && min_z + dz < max_z + dz))
+            && q_min_x >= bx0 as f64 && q_max_x < bx1 as f64 + 1.0
+            && q_min_z >= bz0 as f64 && q_max_z < bz1 as f64 + 1.0
+            && col.small_box_is_clean(bx0, by0 + 1, bz0, bx1, by1, bz1)
+            && col.has_full_floor(bx0, by0, bz0, bx1, bz1)
+        {
+            #[cfg(test)]
+            tests::GROUNDED_HIT.set(true);
+            if dx != 0.0 {
+                min_x += dx;
+                max_x += dx;
+            }
+            if dz != 0.0 {
+                min_z += dz;
+                max_z += dz;
+            }
+            return Some((dx, 0.0, dz, [min_x, min_y + 0.0, min_z, max_x, max_y + 0.0, max_z]));
         }
     }
     for bz in bz0..=bz1 {
@@ -7589,6 +7634,128 @@ pub unsafe extern "C" fn nukkit_sim_match_inventory_slots(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    // Exercise both paths through the same FFI entry point without affecting parallel tests.
+    thread_local! {
+        pub(super) static FORCE_CUBE_SCAN: Cell<bool> = const { Cell::new(false) };
+        pub(super) static GROUNDED_HIT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[test]
+    fn grounded_aabb_matches_cube_scan_bit_for_bit() {
+        fn check(world: &WorldMirror, bb: [f64; 6], delta: [f64; 3], rc: i32, grounded: bool) {
+            for y_first in [true, false] {
+                let clip = |force_scan| {
+                    let mut bounds = bb;
+                    let mut out = [11.0, 12.0, 13.0];
+                    FORCE_CUBE_SCAN.set(force_scan);
+                    GROUNDED_HIT.set(false);
+                    let code = unsafe {
+                        nukkit_sim_clip_aabb(
+                            world, bounds.as_mut_ptr(), delta[0], delta[1], delta[2],
+                            i32::from(y_first), -64, 319, out.as_mut_ptr(),
+                        )
+                    };
+                    FORCE_CUBE_SCAN.set(false);
+                    assert_eq!(GROUNDED_HIT.get(), grounded && !force_scan,
+                        "shortcut: {bb:?} {delta:?} y_first={y_first} force_scan={force_scan}");
+                    (code, out.map(f64::to_bits), bounds.map(f64::to_bits))
+                };
+                let scan = clip(true);
+                assert_eq!(scan.0, rc, "{bb:?} {delta:?} y_first={y_first}");
+                assert_eq!(clip(false), scan, "{bb:?} {delta:?} y_first={y_first}");
+            }
+        }
+
+        // Two bits per cell give one word per X/Z column. Use the real unpacker for both masks.
+        fn dense_floor(sy: i32, floor: u8, edit: Option<(usize, usize, usize, u8)>) -> WorldMirror {
+            let mut world = WorldMirror::new(4);
+            let mut words = [1u32 << (2 * 7); 256];
+            let mut palette = [CELL_AIR, floor, CELL_AIR];
+            if let Some((x, y, z, cell)) = edit {
+                let word = &mut words[x * 16 + z];
+                *word = (*word & !(3 << (2 * y))) | (2 << (2 * y));
+                palette[2] = cell;
+            }
+            for cx in -1..=0 {
+                for cz in -1..=0 {
+                    let col = world.get_or_create_column(cx, cz, sy);
+                    unpack_packed_into_column(col, sy, &words, 2, 16, &palette);
+                }
+            }
+            world
+        }
+
+        for floor in [CELL_SOLID_STD, CELL_SOLID_ICE, CELL_SOLID_BLUE_ICE] {
+            for sy in [-1, 0, 1] {
+                let mut world = WorldMirror::new(1);
+                world.upsert_section(0, 0, sy - 1, SectionStorage::Singleton(floor));
+                world.upsert_section(0, 0, sy, SectionStorage::Singleton(CELL_AIR));
+                let y = if sy == 0 { -0.0 } else { (sy * 16) as f64 };
+                let bb = [-0.0, y, -0.0, 1.0, y + 1.8, 1.0];
+                for dx in [-0.0, 0.0, 0.125] {
+                    for dz in [-0.0, 0.0, 0.25] {
+                        check(&world, bb, [dx, -0.08, dz], 0, true);
+                    }
+                }
+            }
+
+            let world = dense_floor(-1, floor, None);
+            let bb = [-5.875, -8.0, -3.75, -5.25, -6.2, -3.125];
+            for dx in [-0.25, -0.0, 0.0, 0.5] {
+                for dz in [-0.5, -0.0, 0.0, 0.25] {
+                    for dy in [-1.0, -0.08, -0.0, 0.0, 0.125, -5.0] {
+                        check(&world, bb, [dx, dy, dz], 0, dy == -1.0 || dy == -0.08);
+                    }
+                }
+            }
+        }
+
+        let world = dense_floor(0, CELL_SOLID_STD, None);
+        let bb = [2.25, 8.0, 4.25, 2.75, 9.8, 4.75];
+        let step = [1.0, -0.25, 1.0];
+        check(&world, bb, step, 0, true);
+        check(&world, bb, [1.5, -0.25, 1.0], 0, false); // Three columns.
+        for y in [8.0f64.next_down(), 8.0f64.next_up()] {
+            let mut near = bb;
+            near[1] = y;
+            check(&world, near, step, 0, false);
+        }
+        for axis in 0..3 {
+            let mut flat = bb;
+            flat[axis + 3] = flat[axis];
+            check(&world, flat, step, 0, false);
+        }
+
+        // Cross X, Z or both chunk boundaries, including exact contact at zero.
+        for (x, z) in [(-0.75, 2.25), (2.25, -0.75), (-0.75, -0.75)] {
+            let edge = [x, 8.0, z, x + 0.5, 9.8, z + 0.5];
+            check(&world, edge, [0.25, -0.25, 0.25], 0, false);
+            check(&world, edge, step, 0, false);
+        }
+
+        // The diagonal step ends over the opposite corner. YXZ and XZY need different support.
+        let faces = [2.0, 8.0, 4.0, 3.0, 9.0, 5.0];
+        for x in 2..=3 {
+            for z in 4..=5 {
+                for cell in [CELL_AIR, CELL_PASSABLE_DRY, CELL_SPECIAL_FALLBACK] {
+                    let gap = dense_floor(0, CELL_SOLID_STD, Some((x, 7, z, cell)));
+                    let rc = i32::from(cell == CELL_SPECIAL_FALLBACK);
+                    check(&gap, bb, step, rc, false);
+                    check(&gap, faces, [-0.0, -0.25, 0.0], rc, false);
+                }
+            }
+        }
+
+        // Slabs, stairs, liquids and non-cubic walls share the mirror's special class.
+        for cell in [CELL_SOLID_STD, CELL_SPECIAL_FALLBACK, CELL_PASSABLE_DRY] {
+            let wall = dense_floor(0, CELL_SOLID_STD, Some((3, 8, 4, cell)));
+            let rc = i32::from(cell == CELL_SPECIAL_FALLBACK);
+            check(&wall, bb, step, rc, cell == CELL_PASSABLE_DRY);
+            check(&wall, faces, [0.0, -0.25, -0.0], rc, cell == CELL_PASSABLE_DRY);
+        }
+    }
 
     fn build_flat_arena_world() -> *mut WorldMirror {
         let w = nukkit_sim_world_create();
