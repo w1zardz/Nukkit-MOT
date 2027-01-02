@@ -2,7 +2,7 @@
 
 [Back to Rukkit-MOT](../README.md) · [Feature selection](../src/main/java/cn/nukkit/utils/nativeaccel/NukkitNative.java) · [FFM bindings](../src/main/java22/cn/nukkit/utils/nativeaccel/NukkitNativeFfm.java) · [Rust crate](../native/nukkit-native)
 
-The JDK 22+ Maven profile compiles the library for the build host. Use JDK 25, Maven, a C toolchain and stable Rust with edition 2024 support. Set `NUKKIT_REQUIRE_NATIVE_BUILD=1` to fail the build if the native artifact is missing. The JAR includes the library for that OS and architecture. Build again on the target platform when moving between macOS and Linux.
+The JDK 22+ Maven profile compiles the library for the build host. Use JDK 26, Maven, a C toolchain and stable Rust with edition 2024 support. Set `NUKKIT_REQUIRE_NATIVE_BUILD=1` to fail the build if the native artifact is missing. The JAR includes the library for that OS and architecture. Build again on the target platform when moving between macOS and Linux.
 
 ## Check startup
 

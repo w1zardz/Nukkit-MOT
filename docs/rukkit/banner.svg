@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" role="img" aria-labelledby="title">
+<title id="title">Rukkit-MOT · Bedrock server with optional Rust acceleration</title>
+<defs>
+ <linearGradient id="sky" x2="1" y2=".4"><stop stop-color="#101823"/><stop offset=".62" stop-color="#162235"/><stop offset="1" stop-color="#2c2436"/></linearGradient>
+ <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffda8e"/><stop offset="1" stop-color="#fe7348"/></linearGradient>
+ <pattern id="grid" width="80" height="40" patternUnits="userSpaceOnUse"><path d="M0 20 40 0 80 20 40 40Z" fill="none" stroke="#7385ad" opacity=".16"/></pattern>
+ <g id="block"><path d="M0 0 52 -26 104 0 52 26Z" fill="#536782"/><path d="M0 0 52 26V78L0 52Z" fill="#28374f"/><path d="M104 0 52 26V78L104 52Z" fill="#19253b"/></g>
+ <g id="hot"><path d="M0 0 52 -26 104 0 52 26Z" fill="#ffc18b"/><path d="M0 0 52 26V78L0 52Z" fill="#ff774c"/><path d="M104 0 52 26V78L104 52Z" fill="#ce442f"/></g>
+ <g id="tree"><path d="M0 0v-68" stroke="#151f30" stroke-width="9"/><path d="M-30 -38v-26h8v-23h10v-22h24v22h10v23h8v26Z" fill="#368987"/><path d="M0 -38v-71h12v22h10v23h8v26Z" fill="#1e515c"/></g>
+ <clipPath id="round"><rect width="1280" height="380" rx="24"/></clipPath>
+</defs>
+<g clip-path="url(#round)">
+<rect width="1280" height="380" fill="url(#sky)"/><rect x="680" width="600" height="380" fill="url(#grid)"/>
+<circle cx="1050" cy="158" r="115" fill="url(#sun)"/>
+<path d="M900 134h300m-300 22h300m-300 25h300" stroke="#262539" stroke-width="6"/>
+<path d="M700 290h44v-48h60v-40h48v-41h52v39h72v32h144v-52h62v-57h50V90h70v310H700Z" fill="#384259"/>
+<path d="M650 380v-41h78v-35h44v-44h99v-40h75v100h135v-77h85v-37h66v-34h80v240Z" fill="#1a293e"/>
+<use href="#tree" x="851" y="278"/><use href="#tree" x="1190" y="248"/>
+<use href="#block" x="800" y="308"/><use href="#block" x="904" y="308"/><use href="#block" x="1008" y="308"/><use href="#block" x="1112" y="308"/>
+<use href="#block" x="852" y="282"/><use href="#hot" x="956" y="282"/><use href="#block" x="1060" y="282"/>
+<use href="#hot" x="904" y="256"/><use href="#block" x="1008" y="256"/>
+<use href="#hot" x="956" y="211"/><use href="#hot" x="956" y="138"/>
+<path fill="#f7fffa" d="M765 84h5v5h-5zm92-29h8v8h-8zm339 20h5v5h-5zm-465 95h4v4h-4z"/>
+<g font-family="Verdana,DejaVu Sans,sans-serif">
+<path d="M70 80h16v16H70zm22 0h16v16H92z" fill="#ff865b"/>
+<text x="126" y="95" font-size="19" letter-spacing="4" font-weight="bold" fill="#91ded4">BEDROCK SERVER</text>
+<text x="62" y="213" font-size="95" font-weight="bold" letter-spacing="-5" fill="#f7f8fa">Rukkit<tspan fill="#ff9466">-MOT</tspan></text>
+<text x="71" y="279" font-size="27" fill="#ced9e8">Nukkit-MOT  +  native Rust acceleration</text>
+</g></g></svg>
