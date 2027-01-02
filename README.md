@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/w1zardz/Rukkit-MOT/actions/workflows/maven.yml"><img alt="Java and Rust CI" src="https://github.com/w1zardz/Rukkit-MOT/actions/workflows/maven.yml/badge.svg?branch=master"></a>
   <a href="https://github.com/MemoriesOfTime/Nukkit-MOT"><img alt="Upstream Nukkit-MOT" src="https://img.shields.io/badge/Upstream-Nukkit--MOT-247a77?style=flat-square"></a>
   <a href="#quick-start"><img alt="JDK 26" src="https://img.shields.io/badge/Build-JDK%2026-344560?style=flat-square"></a>
   <a href="docs/native-rust-acceleration.md"><img alt="Rust FFM ABI 16" src="https://img.shields.io/badge/Rust%20FFM-ABI%2016-c75431?style=flat-square"></a>
@@ -87,6 +88,8 @@ One upstream run recorded 18.14 TPS and one native run recorded 18.12 TPS. Both 
 
 ## Compatibility
 
+The latest supported Bedrock version is 1.26.70 (see [GameVersion](src/main/java/cn/nukkit/GameVersion.java)). A supported protocol does not imply a live client test.
+
 - **Plugins** · The upstream class loader and Java API remain in place. Test your plugin set before switching a live world.
 - **Platforms** · Native packaging targets macOS and Linux on arm64 and x86-64. Measured on macOS arm64 and Linux x86-64 under WSL2.
 - **World generation** · Current upstream terrain, biome selection, Nether and cave generation take precedence over older native integrations.
@@ -96,7 +99,7 @@ One upstream run recorded 18.14 TPS and one native run recorded 18.12 TPS. Both 
 
 ## По-русски
 
-**Rukkit-MOT** — форк Nukkit-MOT с дополнительными вычислениями на Rust. Мир, плагины и игровой цикл остаются на Java. Встроенная библиотека ускоряет отдельные операции, включая сжатие и обработку данных чанков.
+**Rukkit-MOT** поддерживает Bedrock до версии 1.26.70 включительно. Это форк Nukkit-MOT с дополнительными вычислениями на Rust. Мир, плагины и игровой цикл остаются на Java. Встроенная библиотека ускоряет отдельные операции, включая сжатие и обработку данных чанков.
 
 1. Соберите сервер по [инструкции выше](#quick-start) на той же платформе, где будете его запускать.
 2. Добавьте перед `-jar` параметры `--enable-native-access=ALL-UNNAMED -Dnukkit.native=true`.
