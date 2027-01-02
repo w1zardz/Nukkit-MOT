@@ -1,0 +1,82 @@
+name: Sync Nukkit-MOT
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: rukkit-upstream
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'w1zardz/Rukkit-MOT' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Compare histories and stop on workflow changes or conflicts
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/MemoriesOfTime/Nukkit-MOT.git refs/heads/master
+          rev=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$rev" HEAD; then
+            echo "Already includes $rev" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git diff --exit-code "$(git merge-base HEAD "$rev")" "$rev" -- .github/workflows
+          git -c user.name=w1zardz -c user.email=28670589+w1zardz@users.noreply.github.com merge --no-ff --no-commit "$rev"
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v5
+        if: steps.plan.outputs.revision
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build and run tests on the candidate
+        if: steps.plan.outputs.revision
+        env:
+          NUKKIT_REQUIRE_NATIVE_BUILD: '1'
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --manifest-path native/nukkit-native/Cargo.toml --target-dir target/nukkit-native-build
+          mvn -B -ntp verify
+          mvn -B -ntp test -Dtest=NukkitNativeAccelTest,PacketBatcherTest,PlayerAuthInputBlockActionsTest \
+            -Dnukkit.native.testArgs="--enable-native-access=ALL-UNNAMED -Dnukkit.native=true"
+          grep -q 'NukkitNative' target/surefire-reports/TEST-cn.nukkit.utils.nativeaccel.NukkitNativeAccelTest.xml
+          grep -q 'skipped="0"' target/surefire-reports/TEST-cn.nukkit.utils.nativeaccel.NukkitNativeAccelTest.xml
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Publish exactly the tested tree from a fresh runner
+        env:
+          REV: ${{ needs.verify.outputs.revision }}
+          EXPECTED: ${{ needs.verify.outputs.tree }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/MemoriesOfTime/Nukkit-MOT.git refs/heads/master
+          test "$(git rev-parse FETCH_HEAD)" = "$REV"
+          git diff --exit-code "$(git merge-base HEAD "$REV")" "$REV" -- .github/workflows
+          git config user.name w1zardz
+          git config user.email 28670589+w1zardz@users.noreply.github.com
+          git merge --no-ff -m "Обновить Nukkit-MOT до ${REV:0:12}" "$REV"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED"
+          git push origin HEAD:refs/heads/master
