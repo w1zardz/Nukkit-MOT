@@ -66,10 +66,29 @@ TickProbe calls the server’s ZlibThreadLocal with 32 deterministic 32 KiB buff
 
 </details>
 
+### Intel Core Ultra 9 185H · WSL2
+
+The same plugin workload on Linux x86-64 under Windows, OpenJDK 25.0.5.1. Native ABI 16 loaded with AVX2. Same upstream JAR and engine revisions as the M5 test. Rukkit was rebuilt for Linux. Each machine has its own baseline.
+
+| Compression workload | Nukkit-MOT | Rukkit-MOT |
+| :--- | ---: | ---: |
+| Tick p50 · ms | 9.88 | **6.75** |
+| Tick p95 · ms | 12.11 | **7.88** |
+| Tick p99 · ms | 13.54 | **9.54** |
+| TPS · capped at 20 | 20.01 | **20.00** |
+| Process CPU · % of one core | 20.58 | **13.55** |
+| Peak RSS · MiB | 656.41 | **662.57** |
+| GC time · ms per run | 2.00 | **3.00** |
+| Compressed bytes per tick | 61,884.00 | **62,911.00** |
+
+[Six runs](benchmarks/rukkit/ultra9/runs.txt) · [Raw ticks](benchmarks/rukkit/ultra9)
+
+One upstream run recorded 18.14 TPS and one native run recorded 18.12 TPS. Both are included. Lower work time per tick does not guarantee a stable wall-clock tick rate. The cause of the delay is unknown.
+
 ## Compatibility
 
 - **Plugins** · The upstream class loader and Java API remain in place. Test your plugin set before switching a live world.
-- **Platforms** · Native packaging targets macOS and Linux on arm64 and x86-64. Only macOS arm64 was measured here.
+- **Platforms** · Native packaging targets macOS and Linux on arm64 and x86-64. Measured on macOS arm64 and Linux x86-64 under WSL2.
 - **World generation** · Current upstream terrain, biome selection, Nether and cave generation take precedence over older native integrations.
 - **Networking** · Native inbound parsing and crypto require separate opt-ins. Java encryption remains available. No claims about network throughput or player capacity follow from the codec test.
 
@@ -84,6 +103,12 @@ TickProbe calls the server’s ZlibThreadLocal with 32 deterministic 32 KiB buff
 3. Проверьте строку `NukkitNative (Rust FFM) loaded` и список активных модулей. Для возврата к Java запустите тот же JAR без этих параметров.
 
 На Apple M5 при сжатии и распаковке 1 МиБ за тик медиана времени тика снизилась с **12.10 до 5.48 мс**. Обе версии удерживали 20 TPS. В тесте нет игроков, поэтому прирост допустимого онлайна неизвестен.
+
+На Core Ultra 9 под WSL2 медиана изменилась с **9.88 до 6.75 мс**. В одном запуске Nukkit-MOT зафиксировали 18,14 TPS, в одном запуске Rukkit-MOT — 18,12 TPS. Все прогоны вошли в отчёт.
+
+## Upstream sync
+
+[Sync Nukkit-MOT](https://github.com/w1zardz/Rukkit-MOT/actions/workflows/upstream-sync.yml) checks upstream master every six hours. Conflicts, workflow changes or failed tests stop publication. A separate runner verifies the tested tree before pushing. Measurements above stay pinned to the tested revisions.
 
 ## Lineage
 
