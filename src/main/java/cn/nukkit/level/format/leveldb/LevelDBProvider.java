@@ -75,6 +75,31 @@ public class LevelDBProvider implements LevelProvider {
     private static final byte[] CONN_FIX_PENDING = new byte[]{0};
 
     protected final Long2ObjectMap<BaseFullChunk> chunks = Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<>());
+    private final AtomicInteger loadedChunkMutationEpoch = new AtomicInteger(1);
+    private final AtomicInteger mirroredChunkMutationEpoch = new AtomicInteger(1);
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public int getLoadedChunkMutationEpoch() {
+        return this.loadedChunkMutationEpoch.get();
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public int getMirroredChunkMutationEpoch() {
+        return this.mirroredChunkMutationEpoch.get();
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public long getLoadedChunkMapVersion() {
+        return Integer.toUnsignedLong(this.loadedChunkMutationEpoch.get());
+    }
+
+    private void bumpLoadedChunkEpoch() {
+        this.loadedChunkMutationEpoch.updateAndGet(v -> v == Integer.MAX_VALUE ? 1 : v + 1);
+    }
+
+    private void bumpMirroredChunkEpoch() {
+        this.mirroredChunkMutationEpoch.updateAndGet(v -> v == Integer.MAX_VALUE ? 1 : v + 1);
+    }
 
     private static final int CHUNK_INDEX_SIDE = 128;
 
@@ -773,9 +798,13 @@ public class LevelDBProvider implements LevelProvider {
 
     private void publishChunk(long hash, BaseFullChunk chunk) {
         synchronized (this.chunks) {
-            this.chunks.put(hash, chunk);
+            BaseFullChunk previous = this.chunks.put(hash, chunk);
             var index = this.chunkIndex;
             if (index != null) index.set(chunkSlot(hash), new LoadedChunk(hash, chunk));
+            if (previous != chunk) {
+                this.bumpLoadedChunkEpoch();
+                if (previous != null && previous.nativeMirrorNode != null) this.bumpMirroredChunkEpoch();
+            }
         }
     }
 
@@ -788,6 +817,8 @@ public class LevelDBProvider implements LevelProvider {
                 LoadedChunk entry = index.get(slot);
                 if (entry != null && entry.hash == hash) index.set(slot, null);
             }
+            this.bumpLoadedChunkEpoch();
+            if (chunk.nativeMirrorNode != null) this.bumpMirroredChunkEpoch();
             return true;
         }
     }

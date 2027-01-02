@@ -42,14 +42,21 @@ final class WalkingSearch {
         height = entity.getHeight() * entity.getScale();
     }
 
+    private static final int NATIVE_ASTAR_MAX_WAYPOINTS = 128;
+    private static final ThreadLocal<int[]> NATIVE_ASTAR_OUT =
+            ThreadLocal.withInitial(() -> new int[NATIVE_ASTAR_MAX_WAYPOINTS * 3]);
+
     void run() {
+        versions = new Long2LongOpenHashMap(2);
+        if (tryNativeAstar()) {
+            return;
+        }
         BlockVector3 end = goal.asBlockVector3();
         GridSearch search = new GridSearch(cell -> {
             int dx = Math.abs(end.x - cell.x);
             int dz = Math.abs(end.z - cell.z);
             return 10 * Math.max(dx, dz) + 4 * Math.min(dx, dz);
         });
-        versions = new Long2LongOpenHashMap(2);
         Long2IntOpenHashMap floors = new Long2IntOpenHashMap();
         floors.defaultReturnValue(UNKNOWN);
         search.offer(origin.asBlockVector3(), null, 0);
@@ -201,5 +208,70 @@ final class WalkingSearch {
             nodes.get(i).setParent(nodes.get(i - 1));
         }
         return nodes;
+    }
+
+    private boolean tryNativeAstar() {
+        if (!cn.nukkit.utils.nativeaccel.NukkitNative.isAstarEnabled()
+                || route.getClass() != WalkerRouteFinder.class
+                || level == null
+                || level.getClass() != Level.class
+                || radius <= 0.0 || height <= 0.0 || radius > 0.5 || height > 2.0) {
+            return false;
+        }
+        cn.nukkit.utils.nativeaccel.NativeWorldMirror mirror = level.peekNativeWorldMirror();
+        if (mirror == null) {
+            return false;
+        }
+        int sx = origin.getFloorX();
+        int sy = origin.getFloorY();
+        int sz = origin.getFloorZ();
+        int gx = goal.getFloorX();
+        int gy = goal.getFloorY();
+        int gz = goal.getFloorZ();
+        if (sx == gx && sy == gy && sz == gz) {
+            return false;
+        }
+        int[] outXyz = NATIVE_ASTAR_OUT.get();
+        int wpCount = mirror.tryAstarWalker(level, sx, sy, sz, gx, gy, gz, LIMIT, outXyz, NATIVE_ASTAR_MAX_WAYPOINTS);
+        if (wpCount <= 0) {
+            return false;
+        }
+        if (route.isInterrupted()) {
+            result = new ArrayList<>();
+            return true;
+        }
+        if (loadedChunk(sx >> 4, sz >> 4) == null) {
+            versions.clear();
+            return false;
+        }
+        for (int i = 0; i < wpCount; i++) {
+            int b = i * 3;
+            if (loadedChunk(outXyz[b] >> 4, outXyz[b + 2] >> 4) == null) {
+                versions.clear();
+                return false;
+            }
+        }
+        ArrayList<Node> nodes = new ArrayList<>(wpCount + 2);
+        nodes.add(new Node(origin));
+        int ax = sx, ay = sy, az = sz;
+        for (int i = 0; i < wpCount - 1; i++) {
+            int b = i * 3;
+            int bx = outXyz[b], by = outXyz[b + 1], bz = outXyz[b + 2];
+            int cx = outXyz[b + 3], cy = outXyz[b + 4], cz = outXyz[b + 5];
+            if (ay != by || by != cy || bx - ax != cx - bx || bz - az != cz - bz) {
+                nodes.add(new Node(new Vector3(bx + 0.5, by, bz + 0.5)));
+            }
+            ax = bx;
+            ay = by;
+            az = bz;
+        }
+        if (!goal.equals(origin)) {
+            nodes.add(new Node(goal));
+        }
+        for (int i = 1; i < nodes.size(); i++) {
+            nodes.get(i).setParent(nodes.get(i - 1));
+        }
+        result = nodes;
+        return true;
     }
 }

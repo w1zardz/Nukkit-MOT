@@ -59,6 +59,11 @@ public class NukkitRandom {
         return random;
     }
 
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public final void restoreState(long state) {
+        this.seed = state;
+    }
+
     public int nextSignedInt() {
         long current;
         int value;
